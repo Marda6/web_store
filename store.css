@@ -1146,6 +1146,11 @@ select.field option { background:var(--ec-popover); color:var(--ec-fg-96); }
    the way chooser; both follow a 16px label line, so they sit level with
    each other across the two columns */
 .uppick { margin-top:0; }
+.uppick .dchoice:disabled { opacity:.45; cursor:default; }
+.uppick .dchoice:disabled:hover { border-color:var(--ec-fg-8); }
+.uppick__note { margin-top:6px; }
+.acct__h1--proto { cursor:pointer; }
+.uppick__note .publink { font-size:11px; }
 .upgrid .upsec__sub { min-height:32px; }
 /* the store-card column stacks label over control: three parameters —
    pricing, category, tags — then the preview */

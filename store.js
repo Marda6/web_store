@@ -2310,7 +2310,11 @@ function renderAccount() {
         </button>`).join('')}
     </nav>
     <div class="acct__main">
-      <h1 class="acct__h1">${title}</h1>
+      ${sec === 'developer'
+        /* prototype switch: clicking the title flips free-only ↔ free and paid */
+        ? `<h1 class="acct__h1 acct__h1--proto" data-aact="toggle-paid"
+            title="Prototype: switch between free-only and free + paid">${title}</h1>`
+        : `<h1 class="acct__h1">${title}</h1>`}
       ${(ACCT_BODY[sec] || acctProfile)()}
     </div>
   </div>`;
@@ -2417,6 +2421,9 @@ function upMissing() {
 function upReview() {
   const u = state.up, p = upPackage();
   const miss = upMissing();
+  /* a developer registered for free extensions only cannot pick Paid here;
+     the note under Pricing leads to the Developer page that unlocks it */
+  const paidOk = DEV.paid === 'enabled';
   return `
   <section class="pubcard upreview">
     <div class="pubcard__head">
@@ -2437,9 +2444,14 @@ function upReview() {
         <div class="dchoices uppick">
           <button class="dchoice ${u.paid ? '' : 'is-on'}" data-up="paid:free"><span class="frow__radio"></span>
             <span class="dchoice__text"><b>Free</b><span>Anyone installs it from the store.</span></span></button>
-          <button class="dchoice ${u.paid ? 'is-on' : ''}" data-up="paid:paid"><span class="frow__radio"></span>
+          <button class="dchoice ${u.paid ? 'is-on' : ''}" data-up="paid:paid" ${paidOk ? '' : 'disabled'}><span class="frow__radio"></span>
             <span class="dchoice__text"><b>Paid</b><span>Requires a license bought in the store.</span></span></button>
         </div>
+        ${paidOk ? '' : `<p class="dfield__hint uppick__note">${DEV.paid === 'requested'
+          ? 'Paid extensions are requested and wait for a moderator —'
+          : 'Your developer profile publishes free extensions only. To sell extensions,'}
+          <button class="publink" data-up="to-dev">${DEV.paid === 'requested'
+            ? 'follow it in Developer' : 'enable paid extensions in Developer'}</button>.</p>`}
         <div class="upcol__label">Category</div>
         <select class="field upfield" data-upf="cat">
           <option value="">Let a moderator sort it</option>
@@ -2962,6 +2974,7 @@ function upClick(ev) {
     if (NEWBIE) { DEV.pubs.unshift(row); saveDev(); }
     state.up = { step:'done' };
   }
+  else if (a === 'to-dev') { state.page = 'account'; state.acct = 'developer'; render(); return true; }
   else if (a === 'to-published') { state.up = null; state.page = 'account'; state.acct = 'published'; render(); return true; }
   renderPublish();
   return true;
@@ -3132,6 +3145,12 @@ $('#storeBody').addEventListener('click', ev => {
   if (aact) {
     const a = aact.dataset.aact;
     if (a === 'publish')    { state.page = 'publish'; render(); return; }
+    if (a === 'toggle-paid') {
+      DEV.paid = DEV.paid === 'enabled' ? '' : 'enabled';
+      saveDev();
+      toast(DEV.paid ? 'Prototype: free and paid extensions' : 'Prototype: free extensions only');
+      renderAccount(); return;
+    }
     if (a === 'browse')     { state.page = 'store'; render(); return; }
     if (a === 'stats')      { state.acct = 'stats'; renderAccount(); return; }
     if (a === 'to-profile') { state.acct = 'profile'; renderAccount(); return; }
