@@ -186,6 +186,12 @@ const state = {
   /* paid extensions this account holds a licence for: id → the day it was bought */
   owned:new Map([['planar-slicing', '2026-08-12'], ['directcladding', '2026-09-02']]),
   plan:null, priceFor:null, priceDraft:null, pkgSel:null, pkgScope:'all',
+  /* the author's extension page (My published → a row) and Support */
+  mineSel:null, mineTab:'versions', minePrice:null,
+  /* public: the review being written, the manual page, the support message,
+     the store language */
+  reviewing:null, docs:null, contact:null, lang:'auto', mtPages:true,
+  supBox:null, supState:'all', supSel:null, supExt:'',
   way:'github', /* which publish route is picked on the publish page */
 };
 
@@ -272,6 +278,7 @@ function filtered() {
 function toggleInstall(id) {
   const e = EXTS.find(x => x.id === id);
   if (!e) return;
+  if (GUEST) { signIn(); return; }
   if (state.installed.has(id)) {
     state.installed.delete(id); e.installs -= 1;
     toast(`${e.name} uninstalled`);
@@ -284,6 +291,7 @@ function toggleInstall(id) {
 function toggleLike(id) {
   const e = EXTS.find(x => x.id === id);
   if (!e) return;
+  if (GUEST) { signIn(); return; }
   if (state.liked.has(id)) { state.liked.delete(id); e.likes -= 1; }
   else { state.liked.add(id); e.likes += 1; }
 }
@@ -362,6 +370,7 @@ function renderPubMenu() {
 /* ------------------------------ content --------------------------------- */
 
 function starBtn(e) {
+  if (GUEST) return '';                   /* favorites belong to an account */
   const on = state.favs.has(e.id);
   return `<span class="xstar ${on ? 'is-on' : ''}" data-star="${e.id}"
     title="${on ? 'Remove from favorites' : 'Add to favorites'}" role="button">
@@ -530,6 +539,21 @@ function installRow(e) {
    of that plan in one line. Owned, it reads like a free one, with a quiet note
    saying why Install is there. */
 function actBlock(e) {
+  /* signed out: the same block, every action a way to sign in */
+  if (GUEST) {
+    if (!e.prices) return `
+      <div class="dact"><button class="btn-primary dact__btn" data-dact="signin"><svg><use href="#i-signin"/></svg>${e.paid ? 'Sign in to get it' : 'Sign in to get it free'}</button></div>`;
+    const sel = e.prices.find(p => p.kind === state.plan) || e.prices[0];
+    return `
+    <div class="dbuy">
+      ${e.prices.length > 1 ? `
+        <div class="segmented segmented--full">${e.prices.map(p => `
+          <button class="${p === sel ? 'is-on' : ''}" data-plan="${p.kind}">${PLAN[p.kind].label}</button>`).join('')}
+        </div>` : ''}
+      <div class="dact"><button class="btn-primary dact__btn" data-dact="signin"><svg><use href="#i-signin"/></svg>Sign in to buy · ${priceTag(sel)}</button></div>
+      <p class="dbuy__note">${PLAN[sel.kind].note} Payment goes through Stripe — we never see your card.</p>
+    </div>`;
+  }
   const since = state.owned.get(e.id);
   if (!e.prices || since) {
     return installRow(e) + (since ? `
@@ -563,6 +587,7 @@ function renderDetail() {
   const wasHidden = win.hidden;
   win.hidden = false;
   $('#dCap').textContent = e.pkg || e.name;
+  $('#dReview span').textContent = reviewLabel(e);
 
   $('#detailBody').innerHTML = `
   <div class="dhero">
@@ -591,6 +616,7 @@ function renderDetail() {
         </div>
         <button class="dmore" id="dMore" hidden></button>
       </div>
+      ${reviewsBlock(e)}
     </div>
 
     <aside class="dside">
@@ -608,7 +634,11 @@ function renderDetail() {
           <div class="drow"><span class="drow__k">Last updated</span><span class="drow__v">${fmtDate(e.upd)}</span></div>
           <div class="drow"><span class="drow__k">Requires</span><span class="drow__v">${esc(e.requires)}</span></div>
           <div class="drow"><span class="drow__k">License</span><span class="drow__v">${esc(e.license)}</span></div>
-          <div class="drow"><span class="drow__k">Support</span><span class="drow__v">${esc(e.support)}</span></div>
+          <div class="drow"><span class="drow__k">Support</span><span class="drow__v">${GUEST
+            ? '<button class="publink" data-dact="signin">Sign in to contact support</button>'
+            : '<button class="publink" data-dact="contact">Contact support</button>'}</span></div>
+          ${DOCS[e.id] ? `<div class="drow"><span class="drow__k">Documentation</span><span class="drow__v">
+            <button class="publink" data-dact="docs">Manual · ${DOCS[e.id].pages.length} pages</button></span></div>` : ''}
         </div>
       </div>
 
@@ -646,6 +676,309 @@ function renderDetail() {
   more.textContent = state.aboutOpen ? 'Show less' : 'Read more';
 }
 
+/* ------------------------- public: reviews ------------------------------ */
+
+/* What people wrote, newest first. `mine` is the signed-in account's own —
+   the header button then reads Edit your review. */
+const REVIEWS = {
+  camagent: [
+    { who:'Renal Sabirov', co:'SprutCAM Headquarters', at:'2026-09-16', ver:'3.0.1', edited:true,
+      text:'Set up a whole 3+2 job from the model in one conversation. The tool choice still needs a look, but it explains why it picked each one.' },
+    { who:'Charlie Buyer', co:'MillWorks Inc.', at:'2026-08-02', ver:'3.0.0',
+      text:'Good for the boring part: workpiece, machine, coordinate systems. Ask it short questions — long ones wander.' },
+  ],
+  'planar-slicing': [
+    { who:'Anna Kowalska', co:'Robotica Srl', at:'2026-07-11', ver:'1.2.1',
+      text:'Cura profiles carry over as they are. Walls and infill come out exactly as in Cura, and the toolpath simulates like any other.' },
+  ],
+  directcladding: [
+    { mine:true, at:'2026-09-20', ver:'1.1.0',
+      text:'Multi-layer strategy with per-layer power is what we needed for the DED head. Would love a preview of the bead width.' },
+  ],
+};
+/* the new account has written nothing yet: its copy of the list drops `mine` */
+const reviewsOf = id => {
+  const list = REVIEWS[id] || (REVIEWS[id] = []);
+  if (NEWBIE && !list.fresh) {
+    list.fresh = true;
+    const i = list.findIndex(r => r.mine);
+    if (i >= 0) list.splice(i, 1);
+  }
+  return list;
+};
+const AV_HUES = ['#84ebb8', '#9ec5ff', '#ebc14a', '#ff9a9b', '#c9a6ff', '#84e5eb'];
+const initials = s => s.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+
+function reviewForm(e, mine) {
+  return `
+  <div class="drevform">
+    <textarea class="field mtext" data-rtext rows="3" maxlength="2000"
+      placeholder="What it does well and what it does not — for the people choosing it">${mine ? esc(mine.text) : ''}</textarea>
+    <div class="drevform__foot">
+      <span class="acct__aside">Shown with your name and company, on ${esc(e.ver)}.</span>
+      <span class="acct__hspacer"></span>
+      ${mine ? '<button class="btn-quiet is-danger" data-ract="delete">Delete</button>' : ''}
+      <button class="btn-secondary" data-ract="cancel">Cancel</button>
+      <button class="btn-primary" data-ract="post" ${mine ? '' : 'disabled'}>${mine ? 'Save' : 'Post review'}</button>
+    </div>
+  </div>`;
+}
+
+function reviewsBlock(e) {
+  /* a review an admin hid stays out of the card (its author still edits it) */
+  const list = reviewsOf(e.id).filter(r => !r.hidden || r.mine);
+  const mine = list.find(r => r.mine);
+  const editing = state.reviewing === e.id;
+  const shown = list.filter(r => !(editing && r.mine));
+  return `
+  <div class="dblock" id="dReviews">
+    <div class="dblock__h">Reviews<span class="dblock__n">${list.length || ''}</span></div>
+    ${editing ? reviewForm(e, mine) : ''}
+    ${shown.length ? `<div class="drevs">${shown.map((r, i) => {
+      const who = r.mine ? ME.name : r.who, co = r.mine ? ME.company : r.co;
+      return `
+      <div class="drev ${r.mine ? 'is-mine' : ''}">
+        <div class="drev__who">
+          <span class="avatar drev__av" style="--av:${r.mine ? '#84ebb8' : AV_HUES[(i + who.length) % AV_HUES.length]}">${initials(who)}</span>
+          <span class="drev__name"><b>${esc(who)}${r.mine ? ' <i>· you</i>' : ''}</b>${co ? `<span>${esc(co)}</span>` : ''}</span>
+          <span class="drev__meta">${fmtDate(r.at)} · on v${esc(r.ver)}${r.edited ? ' · edited' : ''}</span>
+        </div>
+        <p class="drev__text">${esc(r.text)}</p>
+      </div>`;
+    }).join('')}</div>` : editing ? '' : '<p class="dblock__none">No reviews yet — be the first.</p>'}
+  </div>`;
+}
+
+/* the window head names what a review button would do for this visitor */
+function reviewLabel(e) {
+  if (GUEST) return 'Sign in to leave a review';
+  return reviewsOf(e.id).some(r => r.mine) ? 'Edit your review' : 'Write a review';
+}
+
+function reviewAct(a) {
+  const e = EXTS.find(x => x.id === state.detail);
+  const list = reviewsOf(e.id);
+  const i = list.findIndex(r => r.mine);
+  if (a === 'post') {
+    const text = $('[data-rtext]').value.trim();
+    if (!text) return;
+    const ver = e.ver.replace(/^v/, '');
+    if (i >= 0) Object.assign(list[i], { text, ver, at:'2026-10-06', edited:true });
+    else list.unshift({ mine:true, text, ver, at:'2026-10-06' });
+    toast(i >= 0 ? 'Review saved' : 'Review posted');
+  }
+  if (a === 'delete' && i >= 0) { list.splice(i, 1); toast('Review deleted'); }
+  state.reviewing = null;
+  renderDetail();
+}
+
+/* ------------------------- public: documentation ------------------------ */
+
+/* A manual that ships inside the package (docs/ in the repository): pages in
+   order, each in the same blocks as the README on the card. */
+const DOCS = {
+  camagent: { ver:'3.0.2', pages:[
+    { id:'start', title:'Getting started', blocks:[
+      'CamAgent works the CAM system for you: describe the job, and it opens the project, picks tools, sets up operations and explains what it did.',
+      { h:'Install' },
+      { ul:['Install the extension from the store', 'Press CamAgent in the utilities', 'Let it download the desktop application on first run (about 480 MB)'] },
+      'From then on the button brings the assistant up, already connected to the CAM instance it was pressed in.',
+    ] },
+    { id:'first', title:'Your first job', blocks:[
+      'Open a part and ask: "Set up a 3-axis job for this part from a 100×60×30 block". CamAgent creates the workpiece, the machine and the coordinate system, then proposes operations.',
+      { h:'Check before you calculate' },
+      'Every operation it creates is an ordinary operation in the tree — open it and change anything. Ask "why this tool?" and it answers from the tool database.',
+    ] },
+    { id:'providers', title:'AI providers and keys', blocks:[
+      'A subscription, or your own key of a supported AI provider, is needed to chat. The assistant asks on first start.',
+      { ul:['A key stays on this machine and is never sent to the store', 'Change it any time in the assistant settings'] },
+    ] },
+    { id:'trouble', title:'Troubleshooting', blocks:[
+      { h:'The button does nothing' },
+      'Restart ENCY once after installing — the utilities list is read on start.',
+      { h:'It cannot see my project' },
+      'The assistant talks to the CAM instance it was started from. Start it again from the window that has the project open.',
+    ] },
+  ] },
+  'planar-slicing': { ver:'1.2.2', pages:[
+    { id:'overview', title:'Overview', blocks:[
+      'Planar slicing calculates layer-by-layer toolpaths through CuraEngine and turns them into a native ENCY toolpath.',
+    ] },
+    { id:'profiles', title:'Profiles and parameters', blocks:[
+      'The operation shows the familiar Cura settings as parameters.',
+      { ul:['Layer height and initial layer', 'Walls: count and line width', 'Infill: pattern and density', 'Supports and adhesion'] },
+      'A profile exported from Cura can be loaded as it is.',
+    ] },
+    { id:'machine', title:'Machine setup', blocks:[
+      'Any 3-axis machine with an extruder head works. Set the nozzle diameter and the filament in the tool; the build plate is the workpiece top.',
+    ] },
+  ] },
+};
+
+function renderDocs() {
+  const d = state.docs;
+  const e = EXTS.find(x => x.id === d.ext);
+  const doc = DOCS[d.ext];
+  const i = Math.max(0, doc.pages.findIndex(p => p.id === d.page));
+  const pg = doc.pages[i], prev = doc.pages[i - 1], next = doc.pages[i + 1];
+  $('#storeBody').innerHTML = `
+  <div class="docs">
+    <div class="acct__toolbar">
+      <button class="btn-quiet" data-docback><svg><use href="#i-back"/></svg>${esc(e.name)}</button>
+      <span class="acct__hspacer"></span>
+      <span class="docs__ver"><svg><use href="#i-book"/></svg>Documentation · v${esc(doc.ver)}</span>
+    </div>
+    <div class="docs__cols">
+      <nav class="acct__nav docs__nav">${doc.pages.map(p => `
+        <button class="anav ${p === pg ? 'is-on' : ''}" data-docpage="${p.id}">${esc(p.title)}</button>`).join('')}
+      </nav>
+      <article class="acard docs__page">
+        <h1 class="docs__h1">${esc(pg.title)}</h1>
+        <div class="docs__text">${aboutBody({ long:pg.blocks })}</div>
+        <div class="docs__pager">
+          ${prev ? `<button class="docs__pg" data-docpage="${prev.id}"><i>Previous</i><span><svg><use href="#i-back"/></svg>${esc(prev.title)}</span></button>` : ''}
+          <span class="acct__hspacer"></span>
+          ${next ? `<button class="docs__pg is-next" data-docpage="${next.id}"><i>Next</i><span>${esc(next.title)}<svg><use href="#i-chev"/></svg></span></button>` : ''}
+        </div>
+      </article>
+    </div>
+  </div>`;
+}
+
+function openDocs(id) {
+  state.docs = { ext:id, page:DOCS[id].pages[0].id };
+  state.detail = null;
+  state.page = 'docs';
+  render();
+}
+
+/* ------------------------- public: contact support ---------------------- */
+
+const SUP_KIND_SUB = {
+  problem:'Something does not work', question:'How to do something',
+  licence:'A licence, a payment, a refund', abuse:'Something wrong with the extension or its author',
+};
+const SUP_KIND_PH = {
+  problem:'What you did, what you expected, what happened instead.',
+  question:'What you want to do, and where you got stuck.',
+  licence:'Which purchase or licence, and what is wrong with it.',
+  abuse:'What is wrong, and where you saw it.',
+};
+const CONTACT_MAX = 4000;
+
+function openContact(id) {
+  state.contact = { ext:id, kind:'problem', text:'', shots:[] };
+  renderContact();
+  $('[data-ctext]').focus();
+}
+function closeContact() { state.contact = null; renderContact(); }
+
+function renderContact() {
+  const win = $('#contactWin');
+  const c = state.contact;
+  if (!c) { win.hidden = true; return; }
+  const e = EXTS.find(x => x.id === c.ext);
+  win.hidden = false;
+  $('#cCap').textContent = `Contact support — ${e.name}`;
+  $('#contactBody').innerHTML = `
+  <div class="cform">
+    <div class="ckinds">${Object.keys(SUP_KIND).map(k => `
+      <button class="ckind ${c.kind === k ? 'is-on' : ''}" data-ckind="${k}">
+        <span class="frow__radio"></span><b>${SUP_KIND[k]}</b><span>— ${SUP_KIND_SUB[k]}</span></button>`).join('')}
+    </div>
+    <div class="cform__label">This goes to whoever answers ${esc(e.name)}.</div>
+    <textarea class="field mtext cform__text" data-ctext maxlength="${CONTACT_MAX}" rows="6"
+      placeholder="${SUP_KIND_PH[c.kind]}">${esc(c.text)}</textarea>
+    <div class="cform__row">
+      <div class="cform__shots">${c.shots.map((s, i) => `
+        <span class="mchip">${esc(s)}<button data-cshotdel="${i}" title="Remove"><svg><use href="#i-close"/></svg></button></span>`).join('')}
+        ${c.shots.length < 3 ? `<button class="btn-quiet" data-cshot><svg><use href="#i-clip"/></svg>Screenshots · up to 3</button>` : ''}
+        <input type="file" id="cFile" accept="image/*" multiple hidden>
+      </div>
+      <span class="cform__count" id="cCount">${c.text.length} / ${CONTACT_MAX}</span>
+    </div>
+  </div>`;
+  $('#cNote').innerHTML = `Sent as <b>${esc(ME.name)}</b>. Your e-mail is not shown to the author; the answer comes to
+    your e-mail and to Account → Support.`;
+  $('#cSend').disabled = !c.text.trim();
+}
+
+function sendContact() {
+  const c = state.contact;
+  const e = EXTS.find(x => x.id === c.ext);
+  const now = new Date();
+  const text = c.text.trim();
+  const first = text.split('\n')[0];
+  TICKETS.unshift({ id:`t${Date.now()}`, box:'mine', ext:c.ext, who:e.pub, kind:c.kind, state:'open',
+    subject: first.length > 70 ? first.slice(0, 68) + '…' : first,
+    msgs:[['me', `2026-10-06 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+      text + (c.shots.length ? `\n\n📎 ${c.shots.join(', ')}` : '')]] });
+  closeContact();
+  toast('Sent — the answer comes to your e-mail and to Account → Support');
+}
+
+/* ------------------------- public: language ----------------------------- */
+
+/* the store's own words follow the pick; an extension page follows it only
+   where the author or the machine translated it */
+const STORE_LANGS = [['en', 'English'], ['ru', 'Русский'], ['de', 'Deutsch'], ['fr', 'Français'], ['es', 'Español'],
+  ['it', 'Italiano'], ['pl', 'Polski'], ['cs', 'Čeština'], ['hu', 'Magyar'], ['tr', 'Türkçe'], ['pt-BR', 'Português (Brasil)'],
+  ['pt-PT', 'Português (Portugal)'], ['ja', '日本語'], ['zh-CN', '中文（简体）'], ['zh-TW', '中文（繁體）']];
+
+function renderLangMenu() {
+  $('#langMenu').innerHTML = `
+  <div class="hmenu__head"><b>Language</b>
+    <span>The whole store speaks it; extension pages open in it when the author or the store translated them.</span></div>
+  <button class="hmenu__check ${state.mtPages ? 'is-on' : ''}" data-lmt>
+    <span class="frow__check"><svg><use href="#i-check-b"/></svg></span>Machine-translate extension pages</button>
+  <div class="hmenu__sep"></div>
+  <button class="${state.lang === 'auto' ? 'is-checked' : ''}" data-lang="auto"><svg class="ck"><use href="#i-check"/></svg>Auto — browser language</button>
+  ${STORE_LANGS.map(([k, n]) => `
+  <button class="${state.lang === k ? 'is-checked' : ''}" data-lang="${k}"><svg class="ck"><use href="#i-check"/></svg>${n}</button>`).join('')}`;
+}
+function applyLang() { $('#langLabel').textContent = state.lang === 'auto' ? 'Auto' : state.lang.split('-')[0].toUpperCase(); }
+
+/* ------------------------- public: signed out --------------------------- */
+
+/* Log out leaves the store open to look at: everything that needs an account
+   says "Sign in to …" instead, and the prototype signs straight back in. */
+let GUEST = localStorage.getItem('ency-guest') === '1';
+
+function signIn() {
+  GUEST = false;
+  localStorage.removeItem('ency-guest');
+  applyPersona();
+  render();
+  toast(`Signed in as ${ME.username} — the prototype skips the sign-in page`);
+}
+function signOut() {
+  GUEST = true;
+  localStorage.setItem('ency-guest', '1');
+  state.favsOnly = false; state.reviewing = null;
+  applyPersona();
+  render();
+  toast('Signed out');
+}
+
+function guestGate(text) {
+  return `
+  <div class="gate">
+    <svg class="gate__icon"><use href="#i-user"/></svg>
+    <p>${text}</p>
+    <button class="btn-primary" data-gate="signin"><svg><use href="#i-signin"/></svg>Sign in</button>
+  </div>`;
+}
+
+function renderNotFound() {
+  $('#storeBody').innerHTML = `
+  <div class="gate">
+    <svg class="gate__icon"><use href="#i-search"/></svg>
+    <h1 class="gate__h">There is no such page</h1>
+    <p>The link may be mistyped or the extension may have been removed.</p>
+    <button class="btn-secondary" data-gate="catalog"><svg><use href="#i-back"/></svg>Back to the catalog</button>
+  </div>`;
+}
+
 /* ------------------------------ account --------------------------------- */
 
 /* the signed-in user; roles drive which sections exist (admin ones are not
@@ -661,18 +994,39 @@ const ME = {
 const ACCT_NAV = [
   { id:'profile',   label:'Profile',      icon:'i-user' },
   { id:'published', label:'My published', icon:'i-store' },
+  { id:'orgs',      label:'Organizations', icon:'i-org', badge:() => ORG_INVITES.length },
   { id:'developer', label:'Developer',    icon:'i-dev' },
   { id:'earnings',  label:'Earnings',     icon:'i-coins', when:() => !!DEV.paid },
   { id:'licenses',  label:'My licenses',  icon:'i-award' },
   { id:'payments',  label:'My payments',  icon:'i-card' },
   { id:'subscriptions', label:'My subscriptions', icon:'i-refresh' },
-  { id:'stats',     label:'Statistics',   icon:'i-chart',   admin:true },
-  { id:'moderation',label:'Moderation',   icon:'i-gavel',   admin:true },
-  { id:'signing',   label:'Signing',      icon:'i-shield',  admin:true },
-  { id:'packages',  label:'Packages',     icon:'i-box',     admin:true },
-  { id:'people',    label:'People',       icon:'i-people',  admin:true },
-  { id:'repos',     label:'Repositories', icon:'i-github',  admin:true },
-  { id:'events',    label:'Events',       icon:'i-history', admin:true },
+  { id:'support',   label:'Support',      icon:'i-help', badge:() => supportWaiting() },
+  /* admin, in the store's five groups; the sections admin.js draws register
+     their bodies in ACCT_BODY from there */
+  { id:'moderation',label:'Moderation',   icon:'i-gavel',   admin:'Moderation', badge:() => REQUESTS.length },
+  { id:'pipeline',  label:'Pipeline',     icon:'i-flow',    admin:'Moderation' },
+  { id:'signing',   label:'Signing',      icon:'i-shield',  admin:'Moderation' },
+  { id:'packages',  label:'Packages',     icon:'i-box',     admin:'Moderation' },
+  { id:'rules',     label:'Moderation rules', icon:'i-list', admin:'Moderation' },
+  { id:'areviews',  label:'Reviews',      icon:'i-pen',     admin:'Moderation' },
+  { id:'repos',     label:'Repositories', icon:'i-github',  admin:'Moderation' },
+  { id:'categories',label:'Categories',   icon:'i-grid-view', admin:'Catalogue' },
+  { id:'tags',      label:'Tags',         icon:'i-tag',     admin:'Catalogue' },
+  { id:'people',    label:'People',       icon:'i-people',  admin:'People' },
+  { id:'customers', label:'Customers',    icon:'i-receipt', admin:'People' },
+  { id:'admins',    label:'Admins',       icon:'i-key',     admin:'People' },
+  { id:'apayments', label:'Payments',     icon:'i-card',    admin:'Money' },
+  { id:'payouts',   label:'Payouts',      icon:'i-send',    admin:'Money', badge:() => window.payoutsWaiting?.() || 0 },
+  { id:'reconcile', label:'Reconciliation', icon:'i-scale', admin:'Money' },
+  { id:'stripe',    label:'Stripe events', icon:'i-bolt',   admin:'Money' },
+  { id:'stats',     label:'Statistics',   icon:'i-chart',   admin:'Store' },
+  { id:'events',    label:'Events',       icon:'i-history', admin:'Store' },
+  { id:'legal',     label:'Legal documents', icon:'i-doc',  admin:'Store' },
+  { id:'health',    label:'Health',       icon:'i-pulse',   admin:'Store' },
+  { id:'feeds',     label:'Feeds',        icon:'i-db',      admin:'Store' },
+  { id:'translations', label:'Translations', icon:'i-globe', admin:'Store' },
+  { id:'settings',  label:'Settings',     icon:'i-sliders', admin:'Store' },
+  { id:'phone',     label:'Phone',        icon:'i-phone',   admin:'Store' },
 ];
 
 /* what this account has published — id points back into the catalog */
@@ -864,6 +1218,7 @@ const PUB_STATE = {
 };
 
 function acctPublished() {
+  if (state.mineSel) return minePage(state.mineSel);
   if (!MY_PUBLISHED.length) {
     return emptyCard('Nothing published yet — the Publish button in the header walks you through it.',
       'publish', 'i-upload', 'Publish an extension');
@@ -875,12 +1230,12 @@ function acctPublished() {
       <tbody>${MY_PUBLISHED.map(p => {
         const e = EXTS.find(x => x.id === p.ext) || {};
         const st = PUB_STATE[p.state];
-        return `<tr>
+        return `<tr class="is-link" data-amine="${esc(p.ext)}" title="Versions, price, access and people">
           <td>
             <span class="atable__id">
               <span class="xlogo atable__logo" style="--xc:${e.hue || '#8a9299'}"><svg><use href="#${e.art || 'a-puzzle'}"/></svg></span>
               <span class="atable__idtext">
-                <span class="atable__name" ${e.id ? `data-aopen="${p.ext}"` : ''}>${esc(e.name || p.name || p.ext)}</span>
+                <span class="atable__name">${esc(e.name || p.name || p.ext)}</span>
                 <span class="atable__sub">${esc(KINDS[e.kind] || p.pkg || '')}</span>
               </span>
             </span>
@@ -2271,12 +2626,604 @@ function acctEarnings() {
   </div>`;
 }
 
+/* ---------------------------- my extension page ------------------------- */
+
+/* One extension of the author's, opened from My published: every version they
+   sent and how far it got, then its price, who sees it, how it is published,
+   its languages and who works on it. One tab at a time. */
+const MINE_TABS = [
+  ['versions', 'Versions'], ['price', 'Price'], ['access', 'Access'],
+  ['publishing', 'Publishing'], ['languages', 'Languages'], ['people', 'People'],
+];
+const ACCESS = {
+  all:    ['Everyone', 'In the catalog. Anyone installs it — or buys it, when it has a price.'],
+  testers:['Testers only', 'Out of the catalog. Only the testers below see it and install it; nobody else finds it, not even by its link.'],
+  hidden: ['Hidden', 'Out of the catalog and search. Its link still opens it, and installed copies keep working.'],
+};
+const LANGS = ['Русский', 'Deutsch', 'Français', 'Español', 'Italiano', 'Polski', 'Čeština', 'Magyar', 'Türkçe',
+  'Português (Brasil)', 'Português (Portugal)', '日本語', '中文（简体）', '中文（繁體）'];
+/* companies a tester list can name; the store finds them as you type */
+const COMPANIES = ['Dealer Walk GmbH', 'CNC Tech Ltd', 'Fräsen & Co KG', 'MillWorks Inc.', 'Robotica Srl', 'ENCY SOFTWARE LTD'];
+
+/* what the demo account's extensions went through; anything else gets one
+   version made from its My published row */
+const MINE_SEED = {
+  helloency: {
+    versions: [
+      { ver:'0.1.1', state:'rejected', from:'GitHub · main', rev:'check at submission', at:'2026-10-03 13:41',
+        why:'Version 0.1.0 is already on the feed, and a version there cannot be replaced. Bump the version and publish again.' },
+      { ver:'0.1.0', state:'published', from:'GitHub · main', rev:'k.belousov', at:'2025-11-20 10:12' },
+    ],
+    people:[{ who:'k.belousov', name:'Konstantin Belousov', state:'on', since:'2025-11-18' }],
+  },
+  'import-svg': {
+    versions: [
+      { ver:'1.0.1', state:'failed', from:'.nupkg upload', rev:'renal', at:'2026-10-04 17:03',
+        steps:[['Waiting for review', 'ruslan.m', '2026-10-04 15:20'], ['Waiting to be signed', 'renal · approved', '2026-10-04 16:58'],
+               ['Gave up: 1.0.1 is already in the feed', 'signing queue', '2026-10-04 17:03']] },
+      { ver:'1.0.0', state:'published', from:'.nupkg upload', rev:'renal', at:'2026-01-28 11:30' },
+      { ver:'1.0.0', state:'rejected', from:'.nupkg upload', rev:'renal', at:'2026-01-26 09:02',
+        why:'The README has no screenshots — add at least one' },
+    ],
+    langs:{ Deutsch:'own' },
+    keys:[{ tail:'7Hq2', issued:'2026-09-14', used:'2026-10-04' }],
+  },
+  'popup-example': {
+    versions:[{ ver:'1.0.0', state:'submitted', from:'GitHub · main', rev:'—', at:'2026-02-10 09:40' }],
+  },
+};
+
+const MINE = {};
+function mineOf(id) {
+  if (MINE[id]) return MINE[id];
+  const seed = MINE_SEED[id] || {};
+  const p = MY_PUBLISHED.find(x => x.ext === id) || {};
+  const m = MINE[id] = {
+    versions: seed.versions || [{ ver:String(p.ver || '1.0.0').replace(/^v/, ''),
+      state: p.state === 'moderation' ? 'submitted' : 'published', from:'.nupkg upload', rev:'—',
+      at:`${p.when || '2026-10-06'} 12:00` }],
+    access:{ who:'all', testers:'', companies:[], freeLic:false },
+    keys: seed.keys || [], newKey:null,
+    mt:false, langs: seed.langs || {},
+    people: seed.people || [],
+  };
+  m.accessSaved = JSON.stringify(m.access);
+  return m;
+}
+
+/* the shelf line on the hero follows what is saved, not the draft */
+function mineShelf(m) {
+  if (!m.versions.some(v => v.state === 'published')) return 'On moderation';
+  const who = JSON.parse(m.accessSaved).who;
+  return who === 'all' ? 'In the catalog' : ACCESS[who][0];
+}
+
+function minePage(id) {
+  const p = MY_PUBLISHED.find(x => x.ext === id) || { ext:id };
+  const e = EXTS.find(x => x.id === id) || {};
+  const m = mineOf(id);
+  const tab = state.mineTab;
+  const live = m.versions.find(v => v.state === 'published');
+  return `
+  <div class="acct__toolbar">
+    <button class="btn-quiet" data-aact="all-mine"><svg><use href="#i-back"/></svg>My published</button>
+    <span class="acct__hspacer"></span>
+    ${e.id && live ? `<button class="btn-quiet" data-aopen="${id}"><svg><use href="#i-ext"/></svg>Open the card</button>` : ''}
+    <button class="btn-primary" data-aact="publish"><svg><use href="#i-upload"/></svg>New version</button>
+  </div>
+  <section class="modv pkgv mine">
+    <div class="modv__hero xcard--tint ${KIND_TINT[e.kind] || ''}" style="--xc:${e.hue || '#8a9299'}">
+      <span class="xlogo reqcard__logo"><svg><use href="#${e.art || 'a-puzzle'}"/></svg></span>
+      <div class="reqcard__htext">
+        <h2 class="reqcard__name">${esc(e.name || p.name || id)}</h2>
+        <div class="reqcard__by">${esc(e.pkg || p.pkg || id)}<i class="xcard__bysep"></i>by ${esc(ME.username)}
+          <i class="xcard__bysep"></i>${e.prices ? e.prices.map(priceTag).join(' · ') : 'Free'}${
+          live ? `<i class="xcard__bysep"></i>live v${live.ver}` : ''}</div>
+      </div>
+      <span class="statetag reqcard__state">${mineShelf(m)}</span>
+    </div>
+    <div class="mine__tabs">
+      <div class="segmented">${MINE_TABS.map(([k, label]) => `
+        <button class="${tab === k ? 'is-on' : ''}" data-minetab="${k}">${label}${
+          k === 'versions' ? `<i>${m.versions.length}</i>` : k === 'people' ? `<i>${m.people.length + 1}</i>` : ''}</button>`).join('')}
+      </div>
+    </div>
+    <div class="modv__body mine__body">${MINE_BODY[tab](id, m, e, p)}</div>
+  </section>`;
+}
+
+/* newest first; a version that stopped on its way says why under its state,
+   and one with a recorded path opens onto it, as on the admin package page */
+function mineVersions(id, m) {
+  return `
+  <table class="atable atable--plain">
+    <thead><tr><th>Version</th><th>Where it is</th><th>Came from</th><th>Decided by</th><th>When</th><th></th></tr></thead>
+    <tbody>${m.versions.map((v, i) => `
+      <tr class="${v.steps ? 'is-open' : ''}">
+        <td class="nowrap"><b class="atable__strong">v${esc(v.ver)}</b></td>
+        <td>${stageTag(v.state)}${v.why ? `<span class="atable__sub">${esc(v.why)}</span>` : ''}</td>
+        <td>${esc(v.from)}</td>
+        <td>${esc(v.rev || '—')}</td>
+        <td class="nowrap">${fmtStamp(v.at)}</td>
+        <td class="atable__act">${v.state === 'submitted'
+          ? `<button class="acticon" data-mact="withdraw" data-i="${i}" title="Withdraw — the moderator will not see it"><svg><use href="#i-ban"/></svg></button>` : ''}</td>
+      </tr>
+      ${v.steps ? `
+      <tr class="atable__steps"><td></td><td colspan="5">
+        <ol class="steps">${v.steps.map(([what, who, at], j) => `
+          <li class="${j === v.steps.length - 1 ? 'is-last' : ''}"><b>${esc(what)}</b><span>${esc(who)}</span><i>${fmtStamp(at)}</i></li>`).join('')}
+        </ol>
+      </td></tr>` : ''}`).join('')}
+    </tbody>
+  </table>
+  <p class="acct__caption mine__note">A version refused at submission never reached a moderator — fix what the check says and
+    publish again under a new number. A version in the feed cannot be replaced.</p>`;
+}
+
+function minePrice(id, m, e) {
+  if (!e.id) return `<p class="acard__lead">The price is set once the first version is in the catalog.</p>`;
+  const d = state.minePrice;
+  return `${priceForm(d, true)}
+  <div class="mine__foot">
+    <button class="btn-primary" data-mact="save-price" ${priceBad(d) ? 'disabled' : ''}><svg><use href="#i-check"/></svg>Save price</button>
+  </div>`;
+}
+
+function mineAccess(id, m) {
+  const a = m.access;
+  const dirty = JSON.stringify(a) !== m.accessSaved;
+  return `
+  <div class="mine__group">
+    <div class="mine__label">Who sees it</div>
+    <div class="dchoices dchoices--stack">${Object.entries(ACCESS).map(([k, [t, s]]) => `
+      <button class="dchoice ${a.who === k ? 'is-on' : ''}" data-mwho="${k}">
+        <span class="frow__radio"></span><span class="dchoice__text"><b>${t}</b><span>${s}</span></span></button>`).join('')}
+    </div>
+  </div>
+  <div class="mine__group">
+    <div class="mine__label">Testers</div>
+    <textarea class="field mtext" data-mtesters rows="4" placeholder="one email per line">${esc(a.testers)}</textarea>
+    <p class="acct__caption">By the email they sign in with, one per line. Testers download its uploads before a moderator
+      reviews them, marked as not reviewed; rejected versions are not shared. <code>@resellers</code> on a line of its own
+      makes every ENCY reseller a tester — without a tester's licence.</p>
+  </div>
+  <div class="mine__group">
+    <div class="mine__label">Tester companies</div>
+    <div class="mchips">${a.companies.map((c, i) => `
+      <span class="mchip">${esc(c)}<button data-mcodel="${i}" title="Remove"><svg><use href="#i-close"/></svg></button></span>`).join('')}
+      <input class="field mchips__in" data-mcompany list="mcoList" placeholder="Find a company by name, Enter to add">
+      <datalist id="mcoList">${COMPANIES.filter(c => !a.companies.includes(c)).map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+    </div>
+    <p class="acct__caption">Everybody who signs in as a person of these companies tests it.</p>
+  </div>
+  <div class="mine__group">
+    ${checkRow('data-mfreelic', a.freeLic, 'Testers get a free licence', false, 'dcheck--flat')}
+    <p class="acct__caption mine__indent">A licence for a month, renewed on sign-in while they stay on the list: for the
+      released versions, and for a signed copy of a paid upload. Take somebody off the list and the licence ends. Without
+      the tick testers buy it, and a paid upload runs only for your company.</p>
+  </div>
+  <div class="mine__foot">
+    <button class="btn-primary" data-mact="save-access" ${dirty ? '' : 'disabled'}><svg><use href="#i-check"/></svg>Save access</button>
+    ${dirty ? '<span class="acct__aside">Not saved yet</span>' : ''}
+  </div>`;
+}
+
+function minePublishing(id, m, e, p) {
+  const pkg = e.pkg || p.pkg || id;
+  return `
+  <div class="mine__group">
+    <div class="mine__label">From GitHub</div>
+    <p class="acard__lead">${ME.github
+      ? 'A version tag pushed to a linked repository publishes it by itself.'
+      : `Link your GitHub account or connect the repository in <button class="publink" data-asec="profile">Profile</button> —
+         then a version tag pushed there publishes it by itself.`}</p>
+  </div>
+  <div class="mine__group">
+    <div class="mine__label">Publish keys</div>
+    <p class="acard__lead">For a CI run outside GitHub: a key publishes new versions of <b>${esc(pkg)}</b> only, as you.
+      Versions still go through moderation.</p>
+    <pre class="pubcode">dotnet nuget push ${esc(pkg)}.&lt;version&gt;.nupkg -k &lt;key&gt; -s https://apps.hq.encycam.com/api/nuget/v3/index.json</pre>
+    ${m.newKey ? `
+    <div class="mkey">
+      <svg class="mkey__icon"><use href="#i-warn"/></svg>
+      <span>Copy it now — the key is shown once.</span>
+      <code>${m.newKey}</code>
+      <button class="btn-secondary" data-mact="copy-key"><svg><use href="#i-copy"/></svg>Copy</button>
+    </div>` : ''}
+    ${m.keys.length ? `
+    <table class="atable atable--plain mine__keys">
+      <thead><tr><th>Key</th><th>Issued</th><th>Last used</th><th></th></tr></thead>
+      <tbody>${m.keys.map((k, i) => `
+        <tr>
+          <td class="nowrap"><svg class="mine__keyicon"><use href="#i-key"/></svg>ek_…${esc(k.tail)}</td>
+          <td class="nowrap">${fmtDate(k.issued)}</td>
+          <td class="nowrap">${k.used ? fmtDate(k.used) : '<span class="atable__sub atable__sub--inline">never</span>'}</td>
+          <td class="atable__act"><button class="acticon" data-mact="revoke-key" data-i="${i}" title="Revoke — CI runs with it stop publishing"><svg><use href="#i-ban"/></svg></button></td>
+        </tr>`).join('')}</tbody>
+    </table>` : ''}
+    <div class="mine__foot mine__foot--near">
+      <button class="btn-secondary" data-mact="issue-key"><svg><use href="#i-key"/></svg>Issue a key</button>
+    </div>
+  </div>`;
+}
+
+function mineLanguages(id, m) {
+  return `
+  <div class="mine__group">
+    ${checkRow('data-mmt', m.mt, 'Allow machine translation', false, 'dcheck--flat')}
+    <p class="acct__caption mine__indent">I allow ENCY to translate this extension's short description, README and documentation
+      by machine and to show these translations in the Store and in ENCY, labelled as machine translations with a way back
+      to the original. I can withdraw this at any time; the translations then disappear.</p>
+    ${m.mt ? '' : `<p class="mine__pending"><svg><use href="#i-clock"/></svg>Not decided yet: the store does not translate the card until you tick the box.</p>`}
+  </div>
+  <div class="mine__group mine__group--wide">
+    <div class="mlangs">${LANGS.map(l => {
+      const s = m.langs[l] || (m.mt ? 'machine' : 'none');
+      return `<div class="mlangs__row"><span>${l}</span>${
+        s === 'own' ? '<span class="statetag is-ok">Yours</span>'
+        : s === 'machine' ? '<span class="statetag is-off">Machine</span>'
+        : '<span class="mlangs__none">None</span>'}</div>`;
+    }).join('')}</div>
+    <p class="acct__caption mine__note">Your own translation goes into <code>translations/&lt;language&gt;/readme.md</code> of the
+      next version and replaces the machine one by itself.</p>
+  </div>`;
+}
+
+function minePeople(id, m, e, p) {
+  return `
+  <div class="mine__group mine__group--wide">
+    <p class="acard__lead">It is yours. Collaborators publish its versions too; only you change its price, access and people.</p>
+    <table class="atable atable--plain mine__people">
+      <thead><tr><th>Person</th><th>Role</th><th>Since</th><th></th></tr></thead>
+      <tbody>
+        <tr><td><span class="atable__name">${esc(ME.name)}</span><span class="atable__sub">${esc(ME.username)}</span></td>
+          <td>Owner</td><td class="nowrap">${p.when ? fmtDate(p.when) : '—'}</td><td></td></tr>
+        ${m.people.map((c, i) => `
+        <tr class="${c.state === 'invited' ? 'is-muted' : ''}">
+          <td><span class="atable__name">${esc(c.name || c.who)}</span><span class="atable__sub">${esc(c.who)}</span></td>
+          <td>${c.state === 'invited' ? '<span class="statetag is-wait">Invited</span>' : 'Collaborator'}</td>
+          <td class="nowrap">${fmtDate(c.since)}</td>
+          <td class="atable__act"><button class="acticon" data-mact="remove-person" data-i="${i}"
+            title="${c.state === 'invited' ? 'Take the invitation back' : 'Remove — they stop publishing it'}"><svg><use href="#i-close"/></svg></button></td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  </div>
+  <div class="mine__group">
+    <div class="mine__label">Invite a collaborator</div>
+    <div class="acct__connect">
+      <input class="field" data-minvite placeholder="Their email or username in the store">
+      <button class="btn-secondary" data-mact="invite" disabled><svg><use href="#i-plus"/></svg>Invite</button>
+    </div>
+    <p class="acct__caption">They see the invitation in Organizations → Collaborations and accept it there.</p>
+  </div>`;
+}
+
+const MINE_BODY = {
+  versions:mineVersions, price:minePrice, access:mineAccess,
+  publishing:minePublishing, languages:mineLanguages, people:minePeople,
+};
+
+function openMine(id) {
+  const e = EXTS.find(x => x.id === id);
+  state.mineSel = id;
+  state.mineTab = 'versions';
+  state.minePrice = e ? priceDraftOf(e) : null;
+  renderAccount();
+}
+
+/* the extension page's own clicks; true if it took the click */
+function mineClick(ev) {
+  if (!state.mineSel || state.acct !== 'published') return false;
+  const m = mineOf(state.mineSel);
+  const e = EXTS.find(x => x.id === state.mineSel);
+  const t = ev.target;
+  const on = s => t.closest(s);
+  let el;
+  if ((el = on('[data-minetab]'))) {
+    state.mineTab = el.dataset.minetab;
+    if (e) state.minePrice = priceDraftOf(e);
+    m.newKey = null;
+  }
+  /* price tab: the same controls as the quick window, on its own draft */
+  else if ((el = on('.mine [data-pmode]'))) state.minePrice.paid = el.dataset.pmode === 'paid';
+  else if ((el = on('.mine [data-pplan]'))) {
+    const d = state.minePrice[el.dataset.pplan];
+    d.on = !d.on;
+    renderAccount();
+    if (d.on) $(`[data-pval="${el.dataset.pplan}"]`).focus();
+    return true;
+  }
+  else if ((el = on('[data-pfree]'))) {
+    const s = state.minePrice.freeFor, k = el.dataset.pfree;
+    s.has(k) ? s.delete(k) : s.add(k);
+  }
+  else if ((el = on('[data-mwho]'))) m.access.who = el.dataset.mwho;
+  else if (on('[data-mfreelic]')) m.access.freeLic = !m.access.freeLic;
+  else if ((el = on('[data-mcodel]'))) m.access.companies.splice(+el.dataset.mcodel, 1);
+  else if (on('[data-mmt]')) {
+    m.mt = !m.mt;
+    toast(m.mt ? 'Machine translation allowed — the card is translated within a day'
+      : 'Machine translation withdrawn — those translations disappear');
+  }
+  else if ((el = on('[data-mact]'))) {
+    const a = el.dataset.mact, i = +el.dataset.i;
+    if (a === 'save-price') { applyPrice(e, state.minePrice); state.minePrice = priceDraftOf(e); }
+    if (a === 'save-access') {
+      m.accessSaved = JSON.stringify(m.access);
+      toast(`Access saved — ${ACCESS[m.access.who][0].toLowerCase()}`);
+    }
+    if (a === 'withdraw') { m.versions[i].state = 'withdrawn'; toast(`v${m.versions[i].ver} withdrawn`); }
+    if (a === 'issue-key') {
+      const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+      const key = 'ek_' + Array.from({ length:32 }, () => abc[Math.floor(Math.random() * abc.length)]).join('');
+      m.newKey = key;
+      m.keys.unshift({ tail:key.slice(-4), issued:'2026-10-06', used:null });
+    }
+    if (a === 'copy-key') {
+      navigator.clipboard?.writeText(m.newKey).catch(() => {});
+      toast('Key copied');
+      return true;
+    }
+    if (a === 'revoke-key') { const k = m.keys.splice(i, 1)[0]; toast(`Key ek_…${k.tail} revoked`); }
+    if (a === 'invite') {
+      const f = $('[data-minvite]');
+      const who = f.value.trim();
+      if (!who) return true;
+      m.people.push({ who, name:'', state:'invited', since:'2026-10-06' });
+      toast(`Invitation sent to ${who}`);
+    }
+    if (a === 'remove-person') {
+      const c = m.people.splice(i, 1)[0];
+      toast(c.state === 'invited' ? `Invitation to ${c.who} taken back` : `${c.name || c.who} no longer works on it`);
+    }
+  }
+  else return false;
+  renderAccount();
+  return true;
+}
+
+/* adds the typed company as a chip, if it is one the store knows */
+function mineAddCompany(f) {
+  const m = mineOf(state.mineSel);
+  const name = COMPANIES.find(c => c.toLowerCase() === f.value.trim().toLowerCase());
+  if (!name) { toast('No company by that name signs in to the store'); return; }
+  if (!m.access.companies.includes(name)) m.access.companies.push(name);
+  renderAccount();
+  $('[data-mcompany]').focus();
+}
+
+/* ---------------------------- organizations ----------------------------- */
+
+/* the companies the account publishes for; `state` is how far their details
+   got: a draft can't publish yet, accepted terms can */
+const ORG_STATE = {
+  terms:{ label:'Terms accepted', tone:'is-ok' },
+  draft:{ label:'Details not finished', tone:'is-wait' },
+};
+const ORGS = NEWBIE ? [] : [
+  { name:'ENCY', legal:'ENCY SOFTWARE LTD', role:'Owner', people:3, state:'terms' },
+  { name:'ruslan.m', legal:'', role:'Owner', people:1, state:'draft' },
+];
+const ORG_INVITES = NEWBIE ? [] : [
+  { name:'Dealer Walk', legal:'Dealer Walk GmbH', from:'eugene.k', role:'Member', when:'2026-10-04', people:2 },
+];
+/* other authors' extensions this account works on */
+const COLLABS = NEWBIE ? [] : [
+  { ext:'directcladding', owner:'kbelousov-ency', since:'2026-08-30' },
+];
+
+function acctOrgs() {
+  return `
+  ${ORG_INVITES.map((v, i) => `
+  <div class="acard oinv">
+    <svg class="acard__icon"><use href="#i-org"/></svg>
+    <div class="oinv__text">
+      <b>${esc(v.legal)}</b> invites you as ${v.role.toLowerCase()}
+      <span>from ${esc(v.from)} · ${fmtDate(v.when)}</span>
+    </div>
+    <button class="btn-quiet" data-oact="decline" data-i="${i}">Decline</button>
+    <button class="btn-primary" data-oact="accept" data-i="${i}"><svg><use href="#i-check"/></svg>Accept</button>
+  </div>`).join('')}
+  <div class="acct__toolbar">
+    <span class="acct__aside">The companies you publish for and the extensions you work on with others.</span>
+    <span class="acct__hspacer"></span>
+    <button class="btn-secondary" data-oact="new"><svg><use href="#i-plus"/></svg>New organization</button>
+  </div>
+  ${ORGS.length ? `
+  <div class="acard acard--flush">
+    <table class="atable">
+      <thead><tr><th>Organization</th><th>You are</th><th class="num">People</th><th>State</th></tr></thead>
+      <tbody>${ORGS.map(o => `
+        <tr>
+          <td><span class="atable__id">
+            <span class="xlogo atable__logo orglogo"><svg><use href="#i-org"/></svg></span>
+            <span class="atable__idtext"><span class="atable__name">${esc(o.name)}</span>
+              ${o.legal ? `<span class="atable__sub">${esc(o.legal)}</span>` : '<span class="atable__sub">company details not filled in</span>'}</span>
+          </span></td>
+          <td>${o.role}</td>
+          <td class="num">${o.people}</td>
+          <td><span class="statetag ${ORG_STATE[o.state].tone}">${ORG_STATE[o.state].label}</span></td>
+        </tr>`).join('')}</tbody>
+    </table>
+  </div>` : `
+  <div class="acard"><p class="acard__lead">You publish as yourself. An organization lets several people publish for one
+    company, under its name, with its payouts.</p></div>`}
+  <h2 class="acct__subhead">Collaborations</h2>
+  ${COLLABS.length ? `
+  <div class="acard acard--flush">
+    <table class="atable">
+      <thead><tr><th>Extension</th><th>Owner</th><th>You since</th></tr></thead>
+      <tbody>${COLLABS.map(c => `
+        <tr><td>${extCell(c.ext)}</td><td>${esc(c.owner)}</td><td class="nowrap">${fmtDate(c.since)}</td></tr>`).join('')}</tbody>
+    </table>
+  </div>` : `
+  <div class="acard"><p class="acard__lead">Extensions of other authors you work on appear here once you accept their invitation.</p></div>`}`;
+}
+
+function orgClick(ev) {
+  const el = ev.target.closest('[data-oact]');
+  if (!el) return false;
+  const a = el.dataset.oact, i = +el.dataset.i;
+  if (a === 'new') { toast('New organization — not in this prototype'); return true; }
+  const v = ORG_INVITES.splice(i, 1)[0];
+  if (a === 'accept') {
+    ORGS.push({ name:v.name, legal:v.legal, role:v.role, people:v.people + 1, state:'terms' });
+    toast(`You are in ${v.legal} now`);
+  } else toast(`Invitation from ${v.legal} declined`);
+  renderAccount();
+  return true;
+}
+
+/* ------------------------------ support --------------------------------- */
+
+/* Conversations about extensions. The inbox holds what buyers ask about the
+   author's own extensions; My requests holds what this account asked other
+   authors. One state, read from each side: `open` waits for the author,
+   `waiting` waits for the buyer. */
+const SUP_KIND = { problem:'Problem', question:'Question', licence:'Licence or payment', abuse:'Report abuse' };
+const SUP_STATE = {
+  inbox:{ open:['Waiting for you', 'is-wait'], waiting:['Waiting for the customer', 'is-off'], closed:['Closed', 'is-off'] },
+  mine: { open:['Waiting for the author', 'is-off'], waiting:['Answered', 'is-wait'], closed:['Closed', 'is-off'] },
+};
+const TICKETS = NEWBIE ? [] : [
+  { id:'t1', box:'inbox', ext:'import-svg', who:'Charlie Buyer', kind:'problem', state:'open',
+    subject:'Arcs come in as polylines after the update',
+    msgs:[['them', '2026-10-05 14:20', 'After the update every arc of my SVG comes in as a polyline of short segments. 1.0.0 kept them as arcs. The file is exported from Inkscape 1.3.']] },
+  { id:'t2', box:'inbox', ext:'helloency', who:'Mark Lee', kind:'question', state:'waiting',
+    subject:'Does it work in ENCY 2026?',
+    msgs:[['them', '2026-10-02 09:12', 'Hi! Does HelloEncy work in ENCY 2026, or only in 2025?'],
+          ['me', '2026-10-02 11:40', 'It works in both. If the menu item does not show up, restart ENCY once after installing.']] },
+  { id:'t3', box:'inbox', ext:'import-svg', who:'Anna Kowalska', kind:'licence', state:'closed',
+    subject:'Charged twice for one licence',
+    msgs:[['them', '2026-09-21 16:03', 'I clicked Buy twice and see two charges of $19.'],
+          ['me', '2026-09-22 08:15', 'Sorry about that — the second payment is refunded, it shows on your card in 5–10 days.']] },
+  { id:'t4', box:'mine', ext:'directcladding', who:'kbelousov-ency', kind:'problem', state:'open',
+    subject:'Cladding fails on a closed contour',
+    msgs:[['me', '2026-10-05 10:31', 'On a closed contour the operation stops with “Path is not valid”. An open one with the same geometry works.']] },
+  { id:'t5', box:'mine', ext:'planar-slicing', who:'EncySoftware', kind:'question', state:'waiting',
+    subject:'Can it slice along a curved surface?',
+    msgs:[['me', '2026-09-30 13:02', 'Can the layers follow a curved base surface instead of flat planes?'],
+          ['them', '2026-10-01 09:47', 'Not yet — non-planar slicing is planned for 1.3. Flat planes at any angle work today.']] },
+  { id:'t6', box:'mine', ext:'loading-game', who:'kbelousov-ency', kind:'licence', state:'closed',
+    subject:'The trial says it has ended a day early',
+    msgs:[['me', '2026-09-26 08:20', 'The trial should run until 9 Oct, but ENCY already asks me to buy it.'],
+          ['them', '2026-09-26 12:05', 'Fixed on our side — sign in to the store from ENCY once and the trial is back.']] },
+];
+
+/* what needs this account's answer, for the nav badge */
+function supportWaiting() {
+  return TICKETS.filter(t => (t.box === 'inbox' && t.state === 'open') || (t.box === 'mine' && t.state === 'waiting')).length;
+}
+
+const hasInbox = () => MY_PUBLISHED.length > 0 || TICKETS.some(t => t.box === 'inbox');
+
+function acctSupport() {
+  const box = hasInbox() ? (state.supBox || 'inbox') : 'mine';
+  const inBox = TICKETS.filter(t => t.box === box);
+  if (!inBox.length && box === 'mine' && !hasInbox()) {
+    return emptyCard('No requests yet — Contact support on an extension\'s page reaches its author, and the answers land here.',
+      'browse', 'i-store', 'Browse extensions');
+  }
+  const ext = box === 'inbox' ? state.supExt : '';
+  const scope = state.supState || 'all';
+  const byExt = inBox.filter(t => !ext || t.ext === ext);
+  const list = byExt.filter(t => scope === 'all' || t.state === scope);
+  const sel = list.find(t => t.id === state.supSel);
+  const exts = [...new Set(TICKETS.filter(t => t.box === 'inbox').map(t => t.ext))];
+  const name = id => (EXTS.find(x => x.id === id) || {}).name || id;
+  return `
+  <div class="acct__toolbar">
+    ${hasInbox() ? `
+    <div class="segmented">
+      ${[['inbox', 'Inbox'], ['mine', 'My requests']].map(([k, label]) => `
+        <button class="${box === k ? 'is-on' : ''}" data-supbox="${k}">${label}<i>${TICKETS.filter(t => t.box === k).length}</i></button>`).join('')}
+    </div>` : ''}
+    <span class="acct__hspacer"></span>
+    ${[['all', 'All'], ['open', SUP_STATE[box].open[0]], ['waiting', SUP_STATE[box].waiting[0]], ['closed', 'Closed']].map(([k, label]) => `
+      <button class="fchip ${scope === k ? 'is-active' : ''}" data-supstate="${k}">${label}<span class="fchip__cnt">${
+        byExt.filter(t => k === 'all' || t.state === k).length}</span></button>`).join('')}
+    ${box === 'inbox' ? `
+    <select class="field sup__ext" data-supext>
+      <option value="">Every extension</option>
+      ${exts.map(x => `<option value="${x}" ${x === ext ? 'selected' : ''}>${esc(name(x))}</option>`).join('')}
+    </select>` : ''}
+  </div>
+  <div class="acard acard--flush sup">
+    <div class="sup__list">${list.length ? list.map(t => {
+      const last = t.msgs[t.msgs.length - 1];
+      const st = SUP_STATE[box][t.state];
+      return `
+      <button class="sup__item ${sel === t ? 'is-on' : ''} ${st[1] === 'is-wait' ? 'is-new' : ''}" data-sup="${t.id}">
+        <span class="sup__top"><b>${esc(box === 'inbox' ? t.who : name(t.ext))}</b><i>${fmtStamp(last[1])}</i></span>
+        <span class="sup__subj">${esc(t.subject)}</span>
+        <span class="sup__meta">${box === 'inbox' ? `${esc(name(t.ext))}<i class="xcard__bysep"></i>` : ''}${SUP_KIND[t.kind]}
+          <span class="statetag ${st[1]}">${st[0]}</span></span>
+      </button>`;
+    }).join('') : '<div class="atable__none">Nothing here</div>'}</div>
+    <div class="sup__pane">${sel ? supThread(sel, box, name) : '<div class="sup__empty">Pick a conversation on the left.</div>'}</div>
+  </div>`;
+}
+
+function supThread(t, box, name) {
+  const st = SUP_STATE[box][t.state];
+  const them = box === 'inbox' ? t.who : `${name(t.ext)} · ${t.who}`;
+  return `
+  <div class="sup__head">
+    <div class="sup__htitle">${esc(t.subject)}<span class="statetag ${st[1]}">${st[0]}</span></div>
+    <div class="sup__hmeta">${SUP_KIND[t.kind]}<i class="xcard__bysep"></i>${
+      box === 'inbox' ? `<span>from ${esc(t.who)}</span><i class="xcard__bysep"></i><span>about <button class="publink" data-aopen="${t.ext}">${esc(name(t.ext))}</button></span>`
+      : `<span>to the author of <button class="publink" data-aopen="${t.ext}">${esc(name(t.ext))}</button></span>`}</div>
+  </div>
+  <div class="sup__msgs">${t.msgs.map(([who, at, text]) => `
+    <div class="smsg ${who === 'me' ? 'is-me' : ''}">
+      <div class="smsg__who"><b>${who === 'me' ? 'You' : esc(them)}</b><i>${fmtStamp(at)}</i></div>
+      <div class="smsg__text">${esc(text)}</div>
+    </div>`).join('')}
+  </div>
+  <div class="sup__reply">
+    <textarea class="field mtext" data-sreply rows="3" placeholder="${t.state === 'closed' ? 'Writing again reopens it' : 'Your answer'}"></textarea>
+    <div class="sup__replyfoot">
+      <span class="acct__aside">${box === 'inbox' ? 'The customer gets it by e-mail; your address is not shown.' : 'The author answers here and by e-mail.'}</span>
+      <span class="acct__hspacer"></span>
+      ${t.state !== 'closed' ? `<button class="btn-quiet" data-sact="close"><svg><use href="#i-check-circle"/></svg>Close the request</button>` : ''}
+      <button class="btn-primary" data-sact="send" disabled>Send</button>
+    </div>
+  </div>`;
+}
+
+function supClick(ev) {
+  if (state.acct !== 'support') return false;
+  let el;
+  if ((el = ev.target.closest('[data-supbox]'))) { state.supBox = el.dataset.supbox; state.supSel = null; state.supState = 'all'; }
+  else if ((el = ev.target.closest('[data-supstate]'))) state.supState = el.dataset.supstate;
+  else if ((el = ev.target.closest('[data-sup]'))) state.supSel = el.dataset.sup;
+  else if ((el = ev.target.closest('[data-sact]'))) {
+    const t = TICKETS.find(x => x.id === state.supSel);
+    if (el.dataset.sact === 'close') { t.state = 'closed'; toast('Request closed'); }
+    if (el.dataset.sact === 'send') {
+      const text = $('[data-sreply]').value.trim();
+      if (!text) return true;
+      const now = new Date();
+      t.msgs.push(['me', `2026-10-06 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, text]);
+      t.state = t.box === 'inbox' ? 'waiting' : 'open';
+      toast(t.box === 'inbox' ? `Sent to ${t.who}` : 'Sent to the author');
+    }
+  }
+  else return false;
+  renderAccount();
+  const msgs = $('.sup__msgs');
+  if (msgs) msgs.scrollTop = msgs.scrollHeight;
+  return true;
+}
+
 /* ---------------------------- account shell ----------------------------- */
 
 const ACCT_BODY = {
   profile:acctProfile, published:acctPublished, licenses:acctLicenses,
   payments:acctPayments, subscriptions:acctSubscriptions,
   developer:acctDeveloper, earnings:acctEarnings,
+  orgs:acctOrgs, support:acctSupport,
   signing:acctSigning, packages:acctPackages,
   stats:acctStats, moderation:acctModeration, people:acctPeople,
   repos:acctRepos, events:acctEvents,
@@ -2304,9 +3251,10 @@ function renderAccount() {
   <div class="acct ${head ? 'acct--wide' : ''}">
     <nav class="acct__nav">
       ${nav.map((n, i) => `
-        ${n.admin && !nav[i - 1].admin ? '<div class="acct__navsep"></div><div class="acct__navlabel">Admin</div>' : ''}
+        ${n.admin && n.admin !== nav[i - 1].admin ? `${nav[i - 1].admin ? '' : '<div class="acct__navsep"></div>'}<div class="acct__navlabel">${n.admin}</div>` : ''}
         <button class="anav ${n.id === sec ? 'is-on' : ''}" data-asec="${n.id}">
-          <svg><use href="#${n.icon}"/></svg>${n.label}
+          <svg><use href="#${n.icon}"/></svg>${n.label}${
+          n.badge && n.badge() ? `<span class="anav__badge">${n.badge()}</span>` : ''}
         </button>`).join('')}
     </nav>
     <div class="acct__main">
@@ -2327,21 +3275,15 @@ const PRICE_MIN = { once:19, month:10 };
 const PRICE_MAX = 10000;
 
 function openPrice(id) {
-  const e = EXTS.find(x => x.id === id);
-  const has = k => (e.prices || []).find(p => p.kind === k);
   state.priceFor = id;
-  state.priceDraft = {
-    paid: !!e.prices,
-    once: { on: !!has('once'), val: has('once') ? String(has('once').cents / 100) : '' },
-    month:{ on: !!has('month'), val: has('month') ? String(has('month').cents / 100) : '' },
-  };
+  state.priceDraft = priceDraftOf(EXTS.find(x => x.id === id));
   renderPrice();
 }
 function closePrice() { state.priceFor = null; renderPrice(); }
 
 /* what is wrong with one plan right now, or '' */
-function priceProblem(k) {
-  const d = state.priceDraft[k];
+function priceProblem(k, draft = state.priceDraft) {
+  const d = draft[k];
   if (!d.on) return '';
   const v = Number(d.val.replace(',', '.'));
   if (d.val.trim() === '' || !Number.isFinite(v)) return 'enter a price';
@@ -2358,10 +3300,49 @@ function renderPrice() {
   const e = state.priceFor && EXTS.find(x => x.id === state.priceFor);
   if (!e) { win.hidden = true; return; }
   win.hidden = false;
-  const d = state.priceDraft;
   $('#pCap').textContent = `Price · ${e.name}`;
+  $('#priceBody').innerHTML = priceForm(state.priceDraft, false);
+  $('#pSave').disabled = priceBad(state.priceDraft);
+}
+
+function priceDraftOf(e) {
+  const has = k => (e.prices || []).find(p => p.kind === k);
+  return {
+    paid: !!e.prices,
+    once: { on: !!has('once'), val: has('once') ? String(has('once').cents / 100) : '' },
+    month:{ on: !!has('month'), val: has('month') ? String(has('month').cents / 100) : '' },
+    trial: e.trial ? String(e.trial) : '',
+    freeFor: new Set(e.freeFor || []),
+  };
+}
+const priceBad = d => !!(d.paid && ((!d.once.on && !d.month.on) || priceProblem('once', d) || priceProblem('month', d)));
+
+/* writes a draft into the extension; the window and the Price tab share it */
+function applyPrice(e, d) {
+  const cents = k => Math.round(Number(d[k].val.replace(',', '.')) * 100);
+  if (!d.paid) { delete e.prices; e.paid = false; }
+  else {
+    e.prices = [];
+    if (d.once.on) e.prices.push({ kind:'once', cents:cents('once') });
+    if (d.month.on) e.prices.push({ kind:'month', cents:cents('month') }, { kind:'year', cents:cents('month') * 10 });
+    e.paid = true;
+  }
+  e.trial = d.trial ? Number(d.trial) : 0;
+  e.freeFor = [...d.freeFor];
+  toast(d.paid ? `${e.name} — ${e.prices.map(priceTag).join(' · ')}` : `${e.name} is free`);
+}
+
+/* who gets a paid extension for nothing, besides testers */
+const FREE_FOR = [
+  ['resellers', 'ENCY resellers', 'every company that sells ENCY'],
+  ['team', 'The ENCY team', 'people signed in with an ENCY account'],
+];
+
+/* `full` is the Price tab of the extension page: it adds the trial and the
+   free-for list that the quick window from My published leaves out */
+function priceForm(d, full) {
   const row = (k) => {
-    const err = priceProblem(k);
+    const err = priceProblem(k, d);
     return `
     <div class="prow ${d[k].on ? '' : 'is-off'}">
       <button class="frow ${d[k].on ? 'is-on' : ''}" data-pplan="${k}">
@@ -2371,10 +3352,22 @@ function renderPrice() {
       <span class="prow__hint ${err ? 'is-bad' : ''}">${err || `from $${PRICE_MIN[k]}`}</span>
     </div>`;
   };
-  const month = d.month.on && !priceProblem('month') ? Number(d.month.val.replace(',', '.')) : null;
+  const month = d.month.on && !priceProblem('month', d) ? Number(d.month.val.replace(',', '.')) : null;
   const none = !d.once.on && !d.month.on;
-  $('#priceBody').innerHTML = `
-  <div class="pform">
+  const trial = full && d.paid ? `
+      <div class="prow">
+        <span class="prow__label">Trial</span>
+        <span class="prow__amt"><input class="field" data-ptrial inputmode="numeric" value="${esc(d.trial)}" placeholder="1"><i>days</i></span>
+        <span class="prow__hint">14–30 days; empty — 1</span>
+      </div>` : '';
+  const freeFor = full && d.paid ? `
+    <div class="pfree">
+      <div class="pfree__head"><span>Free for</span><i>everyone else pays the price</i></div>
+      ${FREE_FOR.map(([k, label, sub]) => checkRow(`data-pfree="${k}"`, d.freeFor.has(k),
+        `${label} <i>· ${sub}</i>`, false, 'dcheck--tight')).join('')}
+    </div>` : '';
+  return `
+  <div class="pform ${full ? 'pform--inline' : ''}">
     <div class="segmented segmented--full">
       <button class="${d.paid ? '' : 'is-on'}" data-pmode="free">Free</button>
       <button class="${d.paid ? 'is-on' : ''}" data-pmode="paid">Paid</button>
@@ -2386,15 +3379,15 @@ function renderPrice() {
       <div class="prow ${month === null ? 'is-off' : ''}">
         <span class="prow__label">Yearly</span>
         <span class="prow__amt"><b>${month === null ? '—' : fmtMoney(month * 1000)}</b><i>/yr</i></span>
-        <span class="prow__hint">ten monthly payments</span>
+        <span class="prow__hint">ten monthly payments, two months free</span>
       </div>
+      ${trial}
     </div>
     <p class="acct__caption">${none ? '<span class="is-bad">Tick at least one plan, or make it free.</span>'
-      : 'Buyers see every plan you tick and pick one. Running subscriptions keep the price they were bought at.'}</p>`
+      : 'Buyers see every plan you tick and pick one. Running subscriptions keep the price they were bought at.'}</p>
+    ${freeFor}`
     : `<p class="acct__caption">Anyone can install it. Versions published while it is free stay free after you set a price.</p>`}
   </div>`;
-  const bad = d.paid && (none || priceProblem('once') || priceProblem('month'));
-  $('#pSave').disabled = !!bad;
 }
 
 /* ------------------------------ publish --------------------------------- */
@@ -2668,10 +3661,14 @@ function render() {
   ['#scopeSeg','#scopeSep','#favBtn','#funnelBtn','#viewMode','#sortBtn']
     .forEach(s => { $(s).style.display = sub ? 'none' : ''; });
   $('#searchField').parentElement.style.display = sub ? 'none' : '';
+  $('#favBtn').hidden = GUEST;
   if (sub) {
-    $('#storeTitle').textContent = state.page === 'publish'
-      ? 'Publish an extension' : 'Account settings';
-    (state.page === 'publish' ? renderPublish : renderAccount)();
+    state.detail = null; renderDetail();          /* a page closes the window over the catalog */
+    $('#storeTitle').textContent = { publish:'Publish an extension', account:'Account settings',
+      docs:'Documentation', notfound:'Page not found' }[state.page];
+    if (state.page === 'account' && GUEST)
+      $('#storeBody').innerHTML = guestGate('Sign in to continue: this page is your account.');
+    else ({ publish:renderPublish, account:renderAccount, docs:renderDocs, notfound:renderNotFound })[state.page]();
     return;
   }
   const cat = CATS.find(c => c.id === state.cat);
@@ -2766,7 +3763,7 @@ $('#backBtn').addEventListener('click', () => {
 /* ---- extension view ---- */
 
 function openDetail(id) {
-  state.detail = id; state.shot = 0; state.aboutOpen = false; state.plan = null;
+  state.detail = id; state.shot = 0; state.aboutOpen = false; state.plan = null; state.reviewing = null;
   render();
 }
 function closeDetail() { state.detail = null; render(); }
@@ -2784,10 +3781,33 @@ $('#detailWin').addEventListener('click', ev => {
 $('#dCopy').addEventListener('click', () => {
   const e = EXTS.find(x => x.id === state.detail);
   if (!e) return;
-  navigator.clipboard?.writeText(`ency://store/${e.pkg}`);
+  /* a web address: it opens this window on top of the catalog */
+  navigator.clipboard?.writeText(`${location.origin}${location.pathname}?ext=${e.id}`);
   toast('Link copied');
 });
+/* write / edit a review; signed out it signs in first */
+$('#dReview').addEventListener('click', () => {
+  if (GUEST) { signIn(); return; }
+  state.reviewing = state.detail;
+  renderDetail();
+  const f = $('[data-rtext]');
+  f.scrollIntoView({ block:'center', behavior:'smooth' });
+  f.focus({ preventScroll:true });
+});
+$('#detailBody').addEventListener('input', ev => {
+  if ('rtext' in ev.target.dataset) $('[data-ract="post"]').disabled = !ev.target.value.trim();
+});
 $('#detailBody').addEventListener('click', ev => {
+  const ract = ev.target.closest('[data-ract]');
+  if (ract) { reviewAct(ract.dataset.ract); return; }
+  const dact = ev.target.closest('[data-dact="signin"], [data-dact="contact"], [data-dact="docs"]');
+  if (dact) {
+    const a = dact.dataset.dact;
+    if (a === 'signin') signIn();
+    if (a === 'contact') openContact(state.detail);
+    if (a === 'docs') openDocs(state.detail);
+    return;
+  }
   const shot = ev.target.closest('[data-shot]');
   if (shot && !shot.disabled) { state.shot = +shot.dataset.shot; renderDetail(); return; }
   const more = ev.target.closest('#dMore');
@@ -2856,17 +3876,7 @@ $('#priceWin').addEventListener('input', ev => {
   f.focus(); f.setSelectionRange(at, at);
 });
 $('#pSave').addEventListener('click', () => {
-  const e = EXTS.find(x => x.id === state.priceFor);
-  const d = state.priceDraft;
-  const cents = k => Math.round(Number(d[k].val.replace(',', '.')) * 100);
-  if (!d.paid) { delete e.prices; e.paid = false; }
-  else {
-    e.prices = [];
-    if (d.once.on) e.prices.push({ kind:'once', cents:cents('once') });
-    if (d.month.on) e.prices.push({ kind:'month', cents:cents('month') }, { kind:'year', cents:cents('month') * 10 });
-    e.paid = true;
-  }
-  toast(d.paid ? `${e.name} — ${e.prices.map(priceTag).join(' · ')}` : `${e.name} is free`);
+  applyPrice(EXTS.find(x => x.id === state.priceFor), state.priceDraft);
   closePrice();
   renderAccount();
 });
@@ -3050,7 +4060,16 @@ $('#storeBody').addEventListener('change', ev => {
     upIconFile(ev.target.files && ev.target.files[0]);
     return;
   }
+  if ('supext' in ev.target.dataset) { state.supExt = ev.target.value; state.supSel = null; renderAccount(); return; }
   if (ev.target.tagName === 'SELECT') devField(ev, true);
+});
+
+/* Enter in the extension page's one-line fields does what their button does */
+$('#storeBody').addEventListener('keydown', ev => {
+  if (ev.key !== 'Enter') return;
+  const d = ev.target.dataset;
+  if ('mcompany' in d) { ev.preventDefault(); mineAddCompany(ev.target); }
+  if ('minvite' in d) { ev.preventDefault(); $('[data-mact="invite"]').click(); }
 });
 
 /* the tag editor: Enter (or comma) turns the typed text into a chip; the
@@ -3103,8 +4122,9 @@ $('#storeBody').addEventListener('drop', ev => {
 $('#storeBody').addEventListener('click', ev => {
   /* account: section switch, then the section's own actions */
   const asec = ev.target.closest('[data-asec]');
-  if (asec) { state.acct = asec.dataset.asec; DEV.justAgreed = false; renderAccount(); return; }
+  if (asec) { state.acct = asec.dataset.asec; state.mineSel = null; DEV.justAgreed = false; renderAccount(); return; }
   if (devClick(ev) || upClick(ev)) return;
+  if (mineClick(ev) || orgClick(ev) || supClick(ev)) return;
   /* a package row opens its package page, whichever cell was clicked */
   const apkg = ev.target.closest('[data-apkg]');
   if (apkg) { state.pkgSel = apkg.dataset.apkg; renderAccount(); return; }
@@ -3112,6 +4132,9 @@ $('#storeBody').addEventListener('click', ev => {
   if (aopen) { state.page = 'store'; openDetail(aopen.dataset.aopen); return; }
   const aprice = ev.target.closest('[data-aprice]');
   if (aprice) { openPrice(aprice.dataset.aprice); return; }
+  /* a My published row opens the extension's own page; its controls keep theirs */
+  const amine = ev.target.closest('[data-amine]');
+  if (amine && !ev.target.closest('button, input, select')) { openMine(amine.dataset.amine); return; }
   const apkgscope = ev.target.closest('[data-apkgscope]');
   if (apkgscope) { state.pkgScope = apkgscope.dataset.apkgscope; renderAccount(); return; }
   /* admin sub-filters re-render their own section only */
@@ -3128,15 +4151,25 @@ $('#storeBody').addEventListener('click', ev => {
   if (amoddec) {
     const r = modSelected();
     const i = REQUESTS.indexOf(r);
-    if (i >= 0) {
-      REQUESTS.splice(i, 1);
-      DECIDED.push({ ...r, decision: amoddec.dataset.amoddec });
+    const decide = why => {
+      REQUESTS.splice(REQUESTS.indexOf(r), 1);
+      DECIDED.push({ ...r, decision: amoddec.dataset.amoddec, why });
       state.modSel = null;
       toast(amoddec.dataset.amoddec === 'approve'
         ? `${r.name} approved — listed in the catalog`
-        : `${r.name} rejected — returned to ${r.pub}`);
+        : `${r.name} rejected — returned to ${r.pub}: ${why}`);
       renderAccount();
+    };
+    if (i < 0) return;
+    /* a rejection carries its reason to the author, so it asks for one */
+    if (amoddec.dataset.amoddec === 'reject') {
+      ask({ title:`Reject ${r.pkg || r.name} ${r.ver || ''}`, ok:'Reject', danger:true, needText:true,
+        body:`<p class="ask__lead">The author can fix it and submit the same version again.</p>
+          <textarea class="field mtext" data-asktext rows="4" placeholder="e.g. README is empty; add a description and screenshots"></textarea>`,
+        onOk: decide });
+      return;
     }
+    decide('');
     return;
   }
   const ppl = ev.target.closest('[data-ppl]');
@@ -3156,6 +4189,7 @@ $('#storeBody').addEventListener('click', ev => {
     if (a === 'to-profile') { state.acct = 'profile'; renderAccount(); return; }
     if (a === 'as-table')   { state.chartTable = !state.chartTable; renderAccount(); return; }
     if (a === 'all-packages') { state.pkgSel = null; renderAccount(); return; }
+    if (a === 'all-mine') { state.mineSel = null; renderAccount(); return; }
     if (a === 'block') {
       const p = PEOPLE.find(x => x.email === aact.dataset.mail);
       if (p) {
@@ -3249,7 +4283,34 @@ $('#storeBody').addEventListener('pointerleave', () => {
   if (tip) tip.hidden = true;
 });
 
+/* redraws the account and puts the caret back in the field that was typed in */
+function redrawKeeping(el, attr) {
+  const at = el.selectionStart;
+  renderAccount();
+  const f = $(`[${attr}]`);
+  if (f) { f.focus(); try { f.setSelectionRange(at, at); } catch { /* not a text field */ } }
+}
+
 $('#storeBody').addEventListener('input', ev => {
+  const t = ev.target, d = t.dataset;
+  /* the extension page: price and trial redraw (their hints and Save follow
+     the value); the tester list only flips Save */
+  if (d.pval && state.minePrice && t.closest('.mine')) {
+    state.minePrice[d.pval].val = t.value;
+    redrawKeeping(t, `data-pval="${d.pval}"`);
+  }
+  if ('ptrial' in d && state.minePrice) {
+    state.minePrice.trial = t.value.replace(/\D/g, '');
+    redrawKeeping(t, 'data-ptrial');
+  }
+  if ('mtesters' in d) {
+    mineOf(state.mineSel).access.testers = t.value;
+    redrawKeeping(t, 'data-mtesters');
+  }
+  /* picking from the company list adds it at once */
+  if ('mcompany' in d && (!ev.inputType || ev.inputType === 'insertReplacementText')) mineAddCompany(t);
+  if ('minvite' in d) $('[data-mact="invite"]').disabled = !t.value.trim();
+  if ('sreply' in d) $('[data-sact="send"]').disabled = !t.value.trim();
   if (ev.target.id === 'peopleSearch') {
     state.peopleQuery = ev.target.value;
     $('#peopleRows').innerHTML = peopleRows(filteredPeople());
@@ -3295,20 +4356,81 @@ $('#userMenu').addEventListener('click', ev => {
   if (b.dataset.uact === 'settings') {
     state.detail = null; state.page = 'account'; state.acct = 'profile'; render();
   }
-  if (b.dataset.uact === 'logout') toast('Log out — not in this prototype');
+  if (b.dataset.uact === 'logout') signOut();
   if (b.dataset.uact === 'persona') {
     localStorage.setItem('ency-persona', NEWBIE ? 'demo' : 'new');
     location.href = location.pathname;
   }
 });
 
+$('#signInBtn').addEventListener('click', signIn);
+
+/* language: a menu under the globe; the prototype remembers the pick only */
+$('#langBtn').addEventListener('click', ev => {
+  ev.stopPropagation(); renderLangMenu(); openMenu($('#langMenu'), $('#langBtn'));
+});
+$('#langMenu').addEventListener('click', ev => {
+  if (ev.target.closest('[data-lmt]')) {
+    state.mtPages = !state.mtPages;
+    renderLangMenu();
+    return;                                  /* a tick keeps the menu open */
+  }
+  const b = ev.target.closest('[data-lang]');
+  if (!b) return;
+  state.lang = b.dataset.lang;
+  closeMenus();
+  applyLang();
+  const name = (STORE_LANGS.find(([k]) => k === state.lang) || [])[1];
+  if (name && state.lang !== 'en') toast(`${name} — the prototype keeps its words in English`);
+});
+
+/* contact support window */
+$('#cClose').addEventListener('click', closeContact);
+$('#cCancel').addEventListener('click', closeContact);
+$('#cSend').addEventListener('click', sendContact);
+$('#contactWin').addEventListener('click', ev => {
+  if (ev.target === $('#contactWin')) { closeContact(); return; }
+  const c = state.contact;
+  const kind = ev.target.closest('[data-ckind]');
+  if (kind) { c.kind = kind.dataset.ckind; renderContact(); $('[data-ctext]').focus(); return; }
+  const del = ev.target.closest('[data-cshotdel]');
+  if (del) { c.shots.splice(+del.dataset.cshotdel, 1); renderContact(); return; }
+  if (ev.target.closest('[data-cshot]')) $('#cFile').click();
+});
+$('#contactWin').addEventListener('input', ev => {
+  if (!('ctext' in ev.target.dataset)) return;
+  state.contact.text = ev.target.value;
+  $('#cCount').textContent = `${ev.target.value.length} / ${CONTACT_MAX}`;
+  $('#cSend').disabled = !ev.target.value.trim();
+});
+$('#contactWin').addEventListener('change', ev => {
+  if (ev.target.id !== 'cFile') return;
+  const c = state.contact;
+  [...ev.target.files].slice(0, 3 - c.shots.length).forEach(f => c.shots.push(f.name));
+  renderContact();
+});
+
+/* pages of their own: the manual, the sign-in gate, page not found */
+$('#storeBody').addEventListener('click', ev => {
+  const pg = ev.target.closest('[data-docpage]');
+  if (pg) { state.docs.page = pg.dataset.docpage; renderDocs(); $('#storeBody').scrollTop = 0; return; }
+  if (ev.target.closest('[data-docback]')) { const id = state.docs.ext; state.page = 'store'; openDetail(id); return; }
+  const gate = ev.target.closest('[data-gate]');
+  if (gate) {
+    if (gate.dataset.gate === 'signin') signIn();
+    else { history.replaceState(null, '', location.pathname); state.page = 'store'; render(); }
+  }
+});
+
 /* the header says who is signed in; moderation is for admins only */
 function applyPersona() {
+  $('#userBtn').hidden = GUEST;
+  $('#signInBtn').hidden = !GUEST;
   $('#userAv').textContent = ME.name.split(' ').map(w => w[0]).join('').slice(0, 2);
   if (NEWBIE) $('#userAv').style.setProperty('--av', '#9ec5ff');
   $('#userName').textContent = ME.username;
   $('#personaLabel').textContent = NEWBIE ? 'Back to the demo account' : 'Switch to a new user';
-  $('#modBtn').hidden = !ME.roles.includes('Admin');
+  $('#modBtn').hidden = GUEST || !ME.roles.includes('Admin');
 }
 
 /* global dismiss */
@@ -3317,6 +4439,7 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape') {
+    if (state.contact) { closeContact(); return; }
     if (state.priceFor) { closePrice(); return; }
     if (!document.querySelectorAll('.hmenu:not([hidden])').length && state.detail) closeDetail();
     closeMenus();
@@ -3333,4 +4456,11 @@ document.addEventListener('keydown', ev => {
 
 /* ------------------------------ boot ------------------------------------ */
 applyPersona();
+applyLang();
+/* ?ext=<id> is the copied link: it opens that extension, or says it is gone */
+const linked = new URLSearchParams(location.search).get('ext');
+if (linked) {
+  const e = EXTS.find(x => x.id === linked || x.pkg === linked);
+  if (e) state.detail = e.id; else state.page = 'notfound';
+}
 render();

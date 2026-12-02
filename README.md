@@ -27,6 +27,36 @@
   при вводе (общая таблица требований `devReq`); Name/Email — одинаковые инпуты («✓ confirmed»
   внутри поля почты); телефон распознаёт вставку с кодом (+49…/0049…, `adoptDialPrefix`);
   документы на Terms — две смысловые колонки; визард ужат до 760px, группы разделены воздухом.
+- Страница расширения автора (клик по строке My published): шапка-плашка + вкладки Versions (путь
+  версии, отзыв из модерации), Price (общая форма с окном цены + Trial и «Free for»), Access (кто видит,
+  тестеры, компании-тестеры, бесплатная лицензия, Save только при изменениях), Publishing (ключи
+  публикации, показ ключа один раз, отзыв), Languages (согласие на машинный перевод, 14 языков),
+  People (владелец, соавторы, приглашение).
+- Organizations: приглашение в компанию (Accept/Decline, бейдж в меню), таблица организаций,
+  Collaborations. Support: Inbox автора и My requests, фильтры по статусу и расширению, переписка с
+  ответом и закрытием. Содержание сверено со снимками стенда `ency-store-screens/` (24.11.2026).
+- Публичная часть (по снимкам `ency-store-screens/anonymous` и `buyer-charlie`):
+  - в окне расширения — отзывы (Write / Edit your review, своя подписана «· you»), «Contact support»
+    (окно: тип обращения, текст до 4000, до 3 скриншотов; уходит в Support → My requests),
+    ссылка «Manual · N pages» → страница документации (страницы слева, Previous / Next);
+  - меню языка в шапке (глобус): машинный перевод страниц, Auto и 15 языков — прототип только
+    запоминает выбор;
+  - Log out → режим гостя: «Sign in» в шапке, «Sign in to get it free / to buy / to contact support /
+    to leave a review», кабинет за входом, без избранного; любой Sign in сразу возвращает в аккаунт;
+  - ссылка из «Copy link» — `?ext=<id>`, открывает окно расширения; неизвестный id → «There is no such page».
+- Админка (по снимкам `ency-store-screens/support-echo`): меню в пяти группах стенда — Moderation,
+  Catalogue, People, Money, Store. Новые разделы лежат в `admin.js` (подключается после store.js и
+  регистрирует их в `ACCT_BODY`): Pipeline (5 шагов, «сейчас» из живых очередей), Moderation rules
+  (три списка слов, Save / Back to default), Reviews (скрыть / вернуть — скрытый пропадает с карточки),
+  Categories (добавить, переименовать, разобрать `category:`-теги пакетов), Tags (словарь, «Also
+  written as», Adopt), Customers (поиск покупателя: Refund, Set an end, Revoke, Grant), Admins,
+  Payments (фильтры, доля магазина по Settings), Payouts (пакет ждёт подтверждения, held-строки),
+  Reconciliation, Stripe events (Replay), Legal documents, Health (Ask again), Feeds (добавить
+  копию), Translations (Translate с прогрессом по 14 языкам, ключи), Settings (4 группы, Save /
+  Back to default, «applies at once / after a restart»), Phone (QR, подключение, отключение).
+  Reject в Moderation теперь спрашивает причину. Общее окно вопроса — `ask()` в admin.js.
+- Обход изменённых окон для проверки: `index.html?tour` (или `?tour=N` — с шага N). Панель внизу
+  слева: Назад / Дальше, список шагов, Alt+← / Alt+→. Код — `tour.js`; без `?tour` он ничего не делает.
 - Нативные селекты тёмные: `color-scheme` в styles.css + цвета `option`.
 
 ## Правила (те же, что в v2)
